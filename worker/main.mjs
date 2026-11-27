@@ -206,7 +206,7 @@ export default async function activate(orca) {
     try {
       const headers = {
         Accept: 'application/json',
-        'User-Agent': 'bf16-orca-plugin/1.0.0'
+        'User-Agent': 'bf16-orca-plugin/1.0.1'
       }
       if (key) {
         headers.Authorization = `Bearer ${key}`
@@ -272,7 +272,40 @@ export default async function activate(orca) {
     }
   }
 
+  async function fetchAccountSummary(apiBaseUrl, key) {
+    if (!key) return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8_000)
+    try {
+      const response = await fetch(`${apiBaseUrl}/me`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${key}`,
+          'User-Agent': 'bf16-orca-plugin/1.0.1'
+        },
+        signal: controller.signal
+      })
+      if (response.status === 401 || response.status === 403) {
+        return { rejected: true, status: response.status }
+      }
+      if (!response.ok) return null
+      const body = await response.json()
+      const availableUsd = typeof body?.balance?.available_usd === 'number' ? body.balance.available_usd : null
+      const tierName = typeof body?.tier?.name === 'string' ? body.tier.name : null
+      const inUse = typeof body?.concurrency?.in_use === 'number' ? body.concurrency.in_use : null
+      const limit = typeof body?.concurrency?.limit === 'number' ? body.concurrency.limit : null
+      return { rejected: false, availableUsd, tierName, inUse, limit }
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function testConnection() {
+    const cfg = await readConfig()
+    const key = await readApiKey()
     const snap = await fetchLiveCatalog(true)
     if (snap.error) {
       return {
@@ -282,6 +315,33 @@ export default async function activate(orca) {
         modelCount: 0,
         authenticated: snap.authenticated,
         message: snap.error
+      }
+    }
+    if (key) {
+      const account = await fetchAccountSummary(cfg.apiBaseUrl, key)
+      if (account?.rejected) {
+        return {
+          ok: false,
+          status: account.status,
+          latencyMs: snap.latencyMs,
+          modelCount: snap.models.length,
+          authenticated: false,
+          message: `API key rejected by /v1/me (HTTP ${account.status}) — verify your sk-bf16-... key at bf16.ai/dashboard/keys.`
+        }
+      }
+      if (account) {
+        const parts = [account.tierName ? `Authenticated (${account.tierName})` : 'Authenticated']
+        if (account.availableUsd !== null) parts.push(`$${account.availableUsd.toFixed(2)} available`)
+        if (account.inUse !== null && account.limit !== null) parts.push(`${account.inUse}/${account.limit} concurrent`)
+        parts.push(`${snap.models.length} live models`, `${snap.latencyMs} ms`, 'Strict ZDR')
+        return {
+          ok: true,
+          status: 200,
+          latencyMs: snap.latencyMs,
+          modelCount: snap.models.length,
+          authenticated: true,
+          message: parts.join(' · ')
+        }
       }
     }
     const mode = snap.authenticated ? 'Authenticated' : 'Public keyless'

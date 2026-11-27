@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "bf16",
   "name": "bf16.ai",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Live uncensored 1M-context model catalog, OS-keyring API key check, one-click Claude Code / Codex / Hermes / OpenCode workspace setup, and built-in bf16 MCP server for Orca.",
   "author": {
     "name": "BF16 Team",
