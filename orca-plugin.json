@@ -1,0 +1,134 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "bf16",
+  "name": "bf16.ai",
+  "version": "1.0.0",
+  "description": "Live uncensored 1M-context model catalog, OS-keyring API key check, one-click Claude Code / Codex / Hermes / OpenCode workspace setup, and built-in bf16 MCP server for Orca.",
+  "author": {
+    "name": "BF16 Team",
+    "url": "https://bf16.ai"
+  },
+  "homepage": "https://bf16.ai/docs/clients/orca",
+  "repository": "https://github.com/BF16-AI/bf16-orca-plugin",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "bf16.ai plugin for Orca showing live 1M-context uncensored models, ZDR status, and one-click agent setup"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-models.png",
+      "alt": "bf16.ai sidebar panel inside Orca listing live 1M-context uncensored DeepSeek, GLM, and Kimi models with pricing",
+      "caption": "Browse live 1M-context uncensored models, pricing, and capabilities directly in Orca",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-setup.png",
+      "alt": "bf16.ai Setup tab inside Orca with ready-to-launch configs for Claude Code, Codex, Hermes Agent, and built-in MCP server",
+      "caption": "Configure Claude Code, Codex, Hermes Agent, or OpenCode in one click — plus built-in bf16 MCP",
+      "theme": "dark"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "bf16-hub",
+        "title": "bf16.ai",
+        "icon": "zap",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "bf16.refreshCatalog",
+        "title": "bf16.ai: Refresh Live Model Catalog",
+        "when": "global"
+      },
+      {
+        "id": "bf16.testConnection",
+        "title": "bf16.ai: Test API Connection",
+        "when": "global"
+      },
+      {
+        "id": "bf16.launchClaudeCode",
+        "title": "bf16.ai: Launch Claude Code in Workspace",
+        "when": "workspace"
+      },
+      {
+        "id": "bf16.launchCodex",
+        "title": "bf16.ai: Launch Codex CLI in Workspace",
+        "when": "workspace"
+      },
+      {
+        "id": "bf16.installHermesPlugin",
+        "title": "bf16.ai: Install Official Hermes Agent Plugin",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "bf16-status",
+        "text": "bf16.ai",
+        "icon": "zap",
+        "tooltip": "bf16.ai — Click to refresh live 1M-context model catalog",
+        "command": "bf16.refreshCatalog"
+      }
+    ],
+    "settings": [
+      {
+        "key": "apiBaseUrl",
+        "title": "API Base URL",
+        "description": "OpenAI-compatible base URL for bf16.ai (default: https://api.bf16.ai/v1).",
+        "type": "string",
+        "default": "https://api.bf16.ai/v1"
+      },
+      {
+        "key": "defaultModel",
+        "title": "Default Model ID",
+        "description": "Model ID pre-selected for workspace launch commands and configuration snippets.",
+        "type": "string",
+        "default": "deepseek/deepseek-v4.1-flash-uncensored"
+      },
+      {
+        "key": "defaultAgent",
+        "title": "Default Orca Agent",
+        "description": "Agent preset highlighted on the Setup tab.",
+        "type": "string",
+        "enum": ["claude", "codex", "hermes", "opencode", "cline", "curl"],
+        "enumLabels": [
+          "Claude Code",
+          "Codex CLI",
+          "Hermes Agent",
+          "OpenCode",
+          "Cline / Roo Code",
+          "cURL / Smoke Test"
+        ],
+        "default": "claude"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "bf16",
+        "command": "npx",
+        "args": ["-y", "bf16-mcp-server"]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "secrets:own" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "terminal:send" },
+    { "kind": "notifications:show" }
+  ]
+}
