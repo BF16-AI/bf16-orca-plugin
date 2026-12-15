@@ -21,14 +21,23 @@ export function anthropicRootUrl(apiBaseUrl: string): string {
   return normalized.endsWith('/v1') ? normalized.slice(0, -3) : normalized
 }
 
+export type SnippetModelMeta = {
+  contextWindow?: number | null
+  maxOutputTokens?: number | null
+}
+
 export function buildAgentSnippet(
   agent: AgentPresetId,
   modelId: string,
-  apiBaseUrl: string
+  apiBaseUrl: string,
+  modelMeta?: SnippetModelMeta | null,
+  manifestSnippets?: Record<string, Record<string, unknown>> | null
 ): AgentSnippet {
   const baseUrl = normalizeBaseUrl(apiBaseUrl)
   const rootUrl = anthropicRootUrl(baseUrl)
   const model = (modelId || 'deepseek/deepseek-v4.1-flash-uncensored').trim()
+  const contextLimit = modelMeta?.contextWindow || 1048576
+  const outputLimit = modelMeta?.maxOutputTokens || 131072
 
   switch (agent) {
     case 'claude':
@@ -84,40 +93,53 @@ export function buildAgentSnippet(
         launchLabel: 'Install Official Hermes Plugin'
       }
 
-    case 'opencode':
+    case 'opencode': {
+      const liveOcConfig = manifestSnippets?.opencode?.config_json
+      const code =
+        liveOcConfig && typeof liveOcConfig === 'object'
+          ? JSON.stringify(
+              {
+                ...(liveOcConfig as Record<string, unknown>),
+                model: `bf16/${model}`
+              },
+              null,
+              2
+            )
+          : JSON.stringify(
+              {
+                provider: {
+                  bf16: {
+                    npm: '@ai-sdk/openai-compatible',
+                    name: 'bf16.ai',
+                    options: {
+                      baseURL: baseUrl,
+                      apiKey: '{env:BF16_API_KEY}'
+                    },
+                    models: {
+                      [model]: {
+                        name: model,
+                        limit: { context: contextLimit, output: outputLimit }
+                      }
+                    }
+                  }
+                },
+                model: `bf16/${model}`
+              },
+              null,
+              2
+            )
       return {
         id: 'opencode',
         label: 'OpenCode',
         protocol: 'OpenAI-Compatible (/v1/chat/completions)',
         summary:
-          'Add bf16.ai to opencode.json so every Orca OpenCode workspace tab picks up 1M-context uncensored models.',
+          'Add bf16.ai to opencode.json so every Orca OpenCode workspace tab picks up live 1M-context uncensored models.',
         language: 'json',
-        code: JSON.stringify(
-          {
-            provider: {
-              bf16: {
-                npm: '@ai-sdk/openai-compatible',
-                name: 'bf16.ai',
-                options: {
-                  baseURL: baseUrl,
-                  apiKey: '{env:BF16_API_KEY}'
-                },
-                models: {
-                  [model]: {
-                    name: model,
-                    limit: { context: 1048576, output: 131072 }
-                  }
-                }
-              }
-            },
-            model: `bf16/${model}`
-          },
-          null,
-          2
-        ),
+        code,
         launchable: true,
         launchLabel: 'Open OpenCode Terminal'
       }
+    }
 
     case 'cline':
       return {

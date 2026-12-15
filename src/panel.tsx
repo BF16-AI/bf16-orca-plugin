@@ -206,11 +206,63 @@ export function setup(ctx: PanelContext): void {
   void refreshCatalog(false)
 }
 
+const FAMILY_LABELS: Record<string, string> = {
+  deepseek: 'DeepSeek',
+  moonshotai: 'Kimi (Moonshot)',
+  kimi: 'Kimi',
+  qwen: 'Qwen',
+  'zai-org': 'GLM (Z.ai)',
+  glm: 'GLM',
+  bf16: 'bf16',
+}
+
+function formatFamilyLabel(family: string): string {
+  const key = family.toLowerCase()
+  if (FAMILY_LABELS[key]) return FAMILY_LABELS[key]
+  return key
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+}
+
+function deriveFamilyFilterOptions(snap: CatalogSnapshot): Array<{ value: string; label: string }> {
+  const rawFamilies =
+    Array.isArray(snap.families) && snap.families.length > 0
+      ? snap.families
+      : Array.from(
+          new Set(
+            snap.models
+              .filter((m) => !m.isRouter)
+              .map((m) => m.family.toLowerCase())
+          )
+        )
+  const uniqueFamilies: string[] = []
+  for (const fam of rawFamilies) {
+    const normalized = String(fam).trim().toLowerCase()
+    if (!normalized || normalized === 'router' || uniqueFamilies.includes(normalized)) {
+      continue
+    }
+    uniqueFamilies.push(normalized)
+  }
+  return [
+    { value: 'all', label: 'All' },
+    { value: 'router', label: 'Routers' },
+    ...uniqueFamilies.map((fam) => ({
+      value: fam,
+      label: formatFamilyLabel(fam)
+    }))
+  ]
+}
+
 function filterModels(models: CatalogModel[], query: string, family: string): CatalogModel[] {
   const q = query.trim().toLowerCase()
   return models.filter((m) => {
     if (family === 'router' && !m.isRouter) return false
-    if (family !== 'all' && family !== 'router' && m.family.toLowerCase() !== family) return false
+    if (family !== 'all' && family !== 'router') {
+      const prefix = m.id.includes('/') ? m.id.split('/')[0]!.toLowerCase() : ''
+      if (m.family.toLowerCase() !== family && prefix !== family) return false
+    }
     if (!q) return true
     return (
       m.id.toLowerCase().includes(q) ||
@@ -243,14 +295,7 @@ function ModelsView() {
           labelHidden
           value={read(familyFilter)}
           onChange={(value) => set(familyFilter, value)}
-          options={[
-            { value: 'all', label: 'All' },
-            { value: 'router', label: 'Routers' },
-            { value: 'deepseek', label: 'DeepSeek' },
-            { value: 'qwen', label: 'Qwen' },
-            { value: 'glm', label: 'GLM' },
-            { value: 'kimi', label: 'Kimi' }
-          ]}
+          options={deriveFamilyFilterOptions(snap)}
         />
       </Row>
 
@@ -348,9 +393,17 @@ function ModelsView() {
 
 function SetupView() {
   const acct = read(account)
+  const snap = read(catalog)
   const agent = read(selectedAgent)
   const model = read(selectedModel)
-  const snippet = buildAgentSnippet(agent, model, acct.apiBaseUrl)
+  const activeMeta = snap.models.find((m) => m.id === model) ?? null
+  const snippet = buildAgentSnippet(
+    agent,
+    model,
+    acct.apiBaseUrl,
+    activeMeta,
+    snap.clientSnippets
+  )
   const notice = read(launchNotice)
   const isBusy = read(launching)
 

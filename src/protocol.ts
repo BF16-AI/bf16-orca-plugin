@@ -19,6 +19,9 @@ export type CatalogModel = {
 
 export type CatalogSnapshot = {
   models: CatalogModel[]
+  families?: string[]
+  defaults?: Record<string, string>
+  clientSnippets?: Record<string, Record<string, unknown>>
   apiBaseUrl: string
   fetchedAt: number
   latencyMs: number

@@ -2,8 +2,9 @@ const DEFAULT_API_BASE_URL = 'https://api.bf16.ai/v1'
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored'
 const DEFAULT_AGENT = 'claude'
 const SECRET_API_KEY = 'bf16_api_key'
-const CACHE_KEY = 'catalog_snapshot_v1'
+const CACHE_KEY = 'catalog_snapshot_v2'
 const CACHE_TTL_MS = 5 * 60 * 1000
+const USER_AGENT = 'bf16-orca-plugin/1.1.0'
 const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]+$/
 const VALID_AGENTS = new Set(['claude', 'codex', 'hermes', 'opencode', 'cline', 'curl'])
 
@@ -37,6 +38,12 @@ function safeModelId(raw) {
   return MODEL_ID_PATTERN.test(candidate) ? candidate : DEFAULT_MODEL
 }
 
+function extractFamilyFromId(id, fallback = 'other') {
+  const slash = id.indexOf('/')
+  if (slash > 0) return id.slice(0, slash).toLowerCase()
+  return String(fallback || 'other').toLowerCase()
+}
+
 function normalizeModel(item) {
   const bf = item && typeof item.bf16 === 'object' && item.bf16 !== null ? item.bf16 : {}
   const pricing =
@@ -44,14 +51,14 @@ function normalizeModel(item) {
       ? bf.pricing_usd_per_1m
       : {}
   const id = String(item?.id ?? '')
-  const family = String(bf.family ?? item?.owned_by ?? 'other')
-  const isRouter = family === 'router' || id.startsWith('bf16/auto')
+  const family = extractFamilyFromId(id, bf.family ?? item?.owned_by ?? 'other')
+  const isRouter = Boolean(item?.is_router) || bf.family === 'router' || id.startsWith('bf16/auto')
   return {
     id,
     name: String(bf.display_name ?? item?.name ?? id),
     description: String(item?.description ?? bf.description ?? ''),
     family,
-    modificationMethod: String(bf.modification_method ?? ''),
+    modificationMethod: String(bf.modification_method ?? 'uncensored'),
     contextWindow:
       typeof item?.context_window === 'number'
         ? item.context_window
@@ -67,6 +74,77 @@ function normalizeModel(item) {
     supportsTools: Boolean(item?.supports_tools ?? bf.supports_tools),
     supportsReasoning: Boolean(item?.supports_reasoning ?? bf.supports_reasoning),
     isRouter
+  }
+}
+
+function formatManifestUsd(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  const [whole, frac = ''] = value.toFixed(4).split('.')
+  const trimmed = frac.replace(/0+$/, '')
+  const dec = trimmed.length <= 2 ? trimmed.padEnd(2, '0') : trimmed
+  return `${whole}.${dec}`
+}
+
+function normalizeManifestModel(item) {
+  const id = String(item?.id ?? '')
+  const caps = item && typeof item.capabilities === 'object' && item.capabilities !== null ? item.capabilities : {}
+  const pricing =
+    item && typeof item.pricing_per_million === 'object' && item.pricing_per_million !== null
+      ? item.pricing_per_million
+      : null
+  const isRouter = Boolean(item?.is_router) || id.startsWith('bf16/auto')
+  return {
+    id,
+    name: String(item?.name ?? id),
+    description: '',
+    family: String(item?.family || extractFamilyFromId(id)).toLowerCase(),
+    modificationMethod: isRouter ? 'smart_router' : 'uncensored',
+    contextWindow: typeof item?.context_window === 'number' ? item.context_window : null,
+    maxOutputTokens: typeof item?.max_output_tokens === 'number' ? item.max_output_tokens : null,
+    inputPer1m: pricing ? formatManifestUsd(pricing.input) : null,
+    cachedInputPer1m: pricing ? formatManifestUsd(pricing.cached_input) : null,
+    outputPer1m: pricing ? formatManifestUsd(pricing.output) : null,
+    supportsVision: Boolean(caps.vision),
+    supportsTools: Boolean(caps.tool_calling ?? true),
+    supportsReasoning: Boolean(caps.reasoning ?? true),
+    isRouter
+  }
+}
+
+function deriveFamilies(models, manifestFamilies) {
+  if (Array.isArray(manifestFamilies) && manifestFamilies.length > 0) {
+    return manifestFamilies.filter((f) => typeof f === 'string' && f.trim().length > 0)
+  }
+  const seen = []
+  for (const m of models) {
+    const fam = String(m.family || extractFamilyFromId(m.id)).toLowerCase()
+    if (!seen.includes(fam)) seen.push(fam)
+  }
+  return seen
+}
+
+async function fetchManifestOptional(apiBaseUrl) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3_000)
+  try {
+    const res = await fetch(`${apiBaseUrl}/cli-manifest.json`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': USER_AGENT
+      },
+      signal: controller.signal
+    })
+    if (!res.ok) return null
+    const json = await res.json()
+    if (!json || typeof json !== 'object' || !Array.isArray(json.models) || json.models.length === 0) {
+      return null
+    }
+    return json
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -200,13 +278,40 @@ export default async function activate(orca) {
     }
 
     const started = Date.now()
+    const manifest = await fetchManifestOptional(cfg.apiBaseUrl)
+
+    if (!key && manifest) {
+      const models = manifest.models
+        .map(normalizeManifestModel)
+        .filter((m) => m.id.length > 0)
+      const snap = {
+        models,
+        families: deriveFamilies(models, manifest.families),
+        defaults: manifest.defaults || {},
+        clientSnippets: manifest.clients?.snippets || {},
+        apiBaseUrl: cfg.apiBaseUrl,
+        fetchedAt: Date.now(),
+        latencyMs: Math.max(1, Date.now() - started),
+        authenticated: false,
+        error: null
+      }
+      try {
+        await orca.storage.set(CACHE_KEY, snap)
+      } catch {
+        // Best-effort cache write.
+      }
+      await updateStatusBar(snap)
+      orca.panels.post('bf16.catalog.updated', snap)
+      return snap
+    }
+
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 10_000)
 
     try {
       const headers = {
         Accept: 'application/json',
-        'User-Agent': 'bf16-orca-plugin/1.0.1'
+        'User-Agent': USER_AGENT
       }
       if (key) {
         headers.Authorization = `Bearer ${key}`
@@ -219,8 +324,28 @@ export default async function activate(orca) {
       const latencyMs = Math.max(1, Date.now() - started)
 
       if (!response.ok) {
+        if (manifest) {
+          const models = manifest.models
+            .map(normalizeManifestModel)
+            .filter((m) => m.id.length > 0)
+          const snap = {
+            models,
+            families: deriveFamilies(models, manifest.families),
+            defaults: manifest.defaults || {},
+            clientSnippets: manifest.clients?.snippets || {},
+            apiBaseUrl: cfg.apiBaseUrl,
+            fetchedAt: Date.now(),
+            latencyMs,
+            authenticated: Boolean(key),
+            error: null
+          }
+          await updateStatusBar(snap)
+          orca.panels.post('bf16.catalog.updated', snap)
+          return snap
+        }
         const snap = {
           models: [],
+          families: [],
           apiBaseUrl: cfg.apiBaseUrl,
           fetchedAt: Date.now(),
           latencyMs,
@@ -240,6 +365,9 @@ export default async function activate(orca) {
 
       const snap = {
         models,
+        families: deriveFamilies(models, manifest?.families),
+        defaults: manifest?.defaults || {},
+        clientSnippets: manifest?.clients?.snippets || {},
         apiBaseUrl: cfg.apiBaseUrl,
         fetchedAt: Date.now(),
         latencyMs,
@@ -282,7 +410,7 @@ export default async function activate(orca) {
         headers: {
           Accept: 'application/json',
           Authorization: `Bearer ${key}`,
-          'User-Agent': 'bf16-orca-plugin/1.0.1'
+          'User-Agent': USER_AGENT
         },
         signal: controller.signal
       })
