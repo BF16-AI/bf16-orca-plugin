@@ -234,7 +234,7 @@ function ModelsView() {
           label="Search models"
           labelHidden
           type="search"
-          placeholder="Search DeepSeek, GLM, Kimi, router..."
+          placeholder="Search DeepSeek, Qwen, GLM, Kimi, router..."
           value={read(searchQuery)}
           onChange={(value) => set(searchQuery, value)}
         />
@@ -247,6 +247,7 @@ function ModelsView() {
             { value: 'all', label: 'All' },
             { value: 'router', label: 'Routers' },
             { value: 'deepseek', label: 'DeepSeek' },
+            { value: 'qwen', label: 'Qwen' },
             { value: 'glm', label: 'GLM' },
             { value: 'kimi', label: 'Kimi' }
           ]}

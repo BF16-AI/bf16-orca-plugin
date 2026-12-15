@@ -105,7 +105,7 @@ export function buildAgentSnippet(
                 models: {
                   [model]: {
                     name: model,
-                    limit: { context: 1048576, output: 130000 }
+                    limit: { context: 1048576, output: 131072 }
                   }
                 }
               }
