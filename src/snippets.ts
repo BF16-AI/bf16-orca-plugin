@@ -37,7 +37,9 @@ export function buildAgentSnippet(
   const rootUrl = anthropicRootUrl(baseUrl)
   const model = (modelId || 'deepseek/deepseek-v4.1-flash-uncensored').trim()
   const contextLimit = modelMeta?.contextWindow || 1048576
-  const outputLimit = modelMeta?.maxOutputTokens || 131072
+  // Clients send this value with every request and the full amount is reserved
+  // from the balance until the reply ends, so stay below the model's maximum.
+  const outputLimit = Math.min(modelMeta?.maxOutputTokens || 32768, 32768)
 
   switch (agent) {
     case 'claude':

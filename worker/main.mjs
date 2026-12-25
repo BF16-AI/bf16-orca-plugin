@@ -4,7 +4,7 @@ const DEFAULT_AGENT = 'claude'
 const SECRET_API_KEY = 'bf16_api_key'
 const CACHE_KEY = 'catalog_snapshot_v2'
 const CACHE_TTL_MS = 5 * 60 * 1000
-const USER_AGENT = 'bf16-orca-plugin/1.1.0'
+const USER_AGENT = 'bf16-orca-plugin/1.1.1'
 const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]+$/
 const VALID_AGENTS = new Set(['claude', 'codex', 'hermes', 'opencode', 'cline', 'curl'])
 
