@@ -130,11 +130,22 @@ test('odd model IDs, names, and numbers from the manifest are dropped', async ()
     })
   })
   assert.deepEqual(catalog.models.map((m: { id: string }) => m.id), [FUTURE])
-  assert.equal(catalog.models[0].name, 'V9x')
+  assert.equal(catalog.models[0].name, FUTURE)
   assert.equal(catalog.models[0].contextWindow, null)
   assert.equal(catalog.models[0].maxOutputTokens, null)
   assert.deepEqual(catalog.defaults, {})
   assert.equal(JSON.stringify(catalog).includes(OTHER_HOST), false)
+})
+
+test('names with unexpected characters are replaced by the model ID', async () => {
+  const nameOf = async (name: unknown) => {
+    const { catalog } = await runWorker({ manifest: manifest({ models: [manifestModel(FUTURE, { name })] }) })
+    return catalog.models[0].name
+  }
+  for (const name of ['https://other.example', 'see https://other.example', '{env:HOME}', '$(id)', 'V9 "x"', 'V9\nx', 'V9\u202e', ' V9', '-V9', '', 'x'.repeat(129), 42]) {
+    assert.equal(await nameOf(name), FUTURE, String(name))
+  }
+  assert.equal(await nameOf('Fast & cheap (V9)'), 'Fast & cheap (V9)')
 })
 
 test('the /models reply is checked the same way', async () => {

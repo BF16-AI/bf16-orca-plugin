@@ -6,6 +6,7 @@ const CACHE_KEY = 'catalog_snapshot_v3'
 const CACHE_TTL_MS = 5 * 60 * 1000
 const USER_AGENT = 'bf16-orca-plugin/1.1.2'
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._()+/&-]{0,127}$/
 const VALID_AGENTS = new Set(['claude', 'codex', 'hermes', 'opencode', 'cline', 'curl'])
 
 function normalizeBaseUrl(raw) {
@@ -42,10 +43,14 @@ function isModelId(value) {
   return typeof value === 'string' && MODEL_ID_PATTERN.test(value)
 }
 
-/** Display text without control or invisible characters and quotes. */
-function cleanText(value, fallback, maxLength = 128) {
-  if (typeof value !== 'string') return fallback
-  return value.replace(/[\p{C}\p{Zl}\p{Zp}"`]/gu, '').trim().slice(0, maxLength) || fallback
+function nameOr(value, fallback) {
+  return typeof value === 'string' && MODEL_NAME_PATTERN.test(value) ? value : fallback
+}
+
+/** Description for the panel, without control or invisible characters and quotes. */
+function cleanDescription(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\p{C}\p{Zl}\p{Zp}"`]/gu, '').trim().slice(0, 2000)
 }
 
 function positiveInt(value) {
@@ -69,14 +74,14 @@ function normalizeModel(item) {
       ? bf.pricing_usd_per_1m
       : {}
   const id = item.id
-  const family = extractFamilyFromId(id, cleanText(bf.family ?? item?.owned_by, 'other'))
+  const family = extractFamilyFromId(id, nameOr(bf.family ?? item?.owned_by, 'other'))
   const isRouter = Boolean(item?.is_router) || bf.family === 'router' || id.startsWith('bf16/auto')
   return {
     id,
-    name: cleanText(bf.display_name ?? item?.name, id),
-    description: cleanText(item?.description ?? bf.description, '', 2000),
+    name: nameOr(bf.display_name ?? item?.name, id),
+    description: cleanDescription(item?.description ?? bf.description),
     family,
-    modificationMethod: cleanText(bf.modification_method, 'uncensored'),
+    modificationMethod: nameOr(bf.modification_method, 'uncensored'),
     contextWindow: positiveInt(item?.context_window) ?? positiveInt(item?.context_length),
     maxOutputTokens: positiveInt(item?.max_output_tokens),
     inputPer1m: priceText(pricing.input),
@@ -107,9 +112,9 @@ function normalizeManifestModel(item) {
   const isRouter = Boolean(item?.is_router) || id.startsWith('bf16/auto')
   return {
     id,
-    name: cleanText(item?.name, id),
+    name: nameOr(item?.name, id),
     description: '',
-    family: cleanText(item?.family, extractFamilyFromId(id)).toLowerCase(),
+    family: nameOr(item?.family, extractFamilyFromId(id)).toLowerCase(),
     modificationMethod: isRouter ? 'smart_router' : 'uncensored',
     contextWindow: positiveInt(item?.context_window),
     maxOutputTokens: positiveInt(item?.max_output_tokens),
