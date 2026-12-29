@@ -396,14 +396,7 @@ function SetupView() {
   const snap = read(catalog)
   const agent = read(selectedAgent)
   const model = read(selectedModel)
-  const activeMeta = snap.models.find((m) => m.id === model) ?? null
-  const snippet = buildAgentSnippet(
-    agent,
-    model,
-    acct.apiBaseUrl,
-    activeMeta,
-    snap.clientSnippets
-  )
+  const snippet = buildAgentSnippet(agent, model, acct.apiBaseUrl, snap)
   const notice = read(launchNotice)
   const isBusy = read(launching)
 

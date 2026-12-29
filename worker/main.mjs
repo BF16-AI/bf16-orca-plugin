@@ -2,10 +2,11 @@ const DEFAULT_API_BASE_URL = 'https://api.bf16.ai/v1'
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored'
 const DEFAULT_AGENT = 'claude'
 const SECRET_API_KEY = 'bf16_api_key'
-const CACHE_KEY = 'catalog_snapshot_v2'
+const CACHE_KEY = 'catalog_snapshot_v3'
 const CACHE_TTL_MS = 5 * 60 * 1000
-const USER_AGENT = 'bf16-orca-plugin/1.1.1'
-const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]+$/
+const USER_AGENT = 'bf16-orca-plugin/1.1.2'
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._()+/&-]{0,127}$/
 const VALID_AGENTS = new Set(['claude', 'codex', 'hermes', 'opencode', 'cline', 'curl'])
 
 function normalizeBaseUrl(raw) {
@@ -38,6 +39,28 @@ function safeModelId(raw) {
   return MODEL_ID_PATTERN.test(candidate) ? candidate : DEFAULT_MODEL
 }
 
+function isModelId(value) {
+  return typeof value === 'string' && MODEL_ID_PATTERN.test(value)
+}
+
+function nameOr(value, fallback) {
+  return typeof value === 'string' && MODEL_NAME_PATTERN.test(value) ? value : fallback
+}
+
+/** Description for the panel, without control or invisible characters and quotes. */
+function cleanDescription(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\p{C}\p{Zl}\p{Zp}"`]/gu, '').trim().slice(0, 2000)
+}
+
+function positiveInt(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+function priceText(value) {
+  return typeof value === 'string' && /^\d{1,9}(\.\d{1,12})?$/.test(value) ? value : null
+}
+
 function extractFamilyFromId(id, fallback = 'other') {
   const slash = id.indexOf('/')
   if (slash > 0) return id.slice(0, slash).toLowerCase()
@@ -50,26 +73,20 @@ function normalizeModel(item) {
     bf && typeof bf.pricing_usd_per_1m === 'object' && bf.pricing_usd_per_1m !== null
       ? bf.pricing_usd_per_1m
       : {}
-  const id = String(item?.id ?? '')
-  const family = extractFamilyFromId(id, bf.family ?? item?.owned_by ?? 'other')
+  const id = item.id
+  const family = extractFamilyFromId(id, nameOr(bf.family ?? item?.owned_by, 'other'))
   const isRouter = Boolean(item?.is_router) || bf.family === 'router' || id.startsWith('bf16/auto')
   return {
     id,
-    name: String(bf.display_name ?? item?.name ?? id),
-    description: String(item?.description ?? bf.description ?? ''),
+    name: nameOr(bf.display_name ?? item?.name, id),
+    description: cleanDescription(item?.description ?? bf.description),
     family,
-    modificationMethod: String(bf.modification_method ?? 'uncensored'),
-    contextWindow:
-      typeof item?.context_window === 'number'
-        ? item.context_window
-        : typeof item?.context_length === 'number'
-          ? item.context_length
-          : null,
-    maxOutputTokens:
-      typeof item?.max_output_tokens === 'number' ? item.max_output_tokens : null,
-    inputPer1m: typeof pricing.input === 'string' ? pricing.input : null,
-    cachedInputPer1m: typeof pricing.cached_input === 'string' ? pricing.cached_input : null,
-    outputPer1m: typeof pricing.output === 'string' ? pricing.output : null,
+    modificationMethod: nameOr(bf.modification_method, 'uncensored'),
+    contextWindow: positiveInt(item?.context_window) ?? positiveInt(item?.context_length),
+    maxOutputTokens: positiveInt(item?.max_output_tokens),
+    inputPer1m: priceText(pricing.input),
+    cachedInputPer1m: priceText(pricing.cached_input),
+    outputPer1m: priceText(pricing.output),
     supportsVision: Boolean(item?.supports_vision ?? bf.supports_vision),
     supportsTools: Boolean(item?.supports_tools ?? bf.supports_tools),
     supportsReasoning: Boolean(item?.supports_reasoning ?? bf.supports_reasoning),
@@ -86,7 +103,7 @@ function formatManifestUsd(value) {
 }
 
 function normalizeManifestModel(item) {
-  const id = String(item?.id ?? '')
+  const id = item.id
   const caps = item && typeof item.capabilities === 'object' && item.capabilities !== null ? item.capabilities : {}
   const pricing =
     item && typeof item.pricing_per_million === 'object' && item.pricing_per_million !== null
@@ -95,12 +112,12 @@ function normalizeManifestModel(item) {
   const isRouter = Boolean(item?.is_router) || id.startsWith('bf16/auto')
   return {
     id,
-    name: String(item?.name ?? id),
+    name: nameOr(item?.name, id),
     description: '',
-    family: String(item?.family || extractFamilyFromId(id)).toLowerCase(),
+    family: nameOr(item?.family, extractFamilyFromId(id)).toLowerCase(),
     modificationMethod: isRouter ? 'smart_router' : 'uncensored',
-    contextWindow: typeof item?.context_window === 'number' ? item.context_window : null,
-    maxOutputTokens: typeof item?.max_output_tokens === 'number' ? item.max_output_tokens : null,
+    contextWindow: positiveInt(item?.context_window),
+    maxOutputTokens: positiveInt(item?.max_output_tokens),
     inputPer1m: pricing ? formatManifestUsd(pricing.input) : null,
     cachedInputPer1m: pricing ? formatManifestUsd(pricing.cached_input) : null,
     outputPer1m: pricing ? formatManifestUsd(pricing.output) : null,
@@ -113,7 +130,7 @@ function normalizeManifestModel(item) {
 
 function deriveFamilies(models, manifestFamilies) {
   if (Array.isArray(manifestFamilies) && manifestFamilies.length > 0) {
-    return manifestFamilies.filter((f) => typeof f === 'string' && f.trim().length > 0)
+    return manifestFamilies.filter(isModelId)
   }
   const seen = []
   for (const m of models) {
@@ -123,6 +140,7 @@ function deriveFamilies(models, manifestFamilies) {
   return seen
 }
 
+/** Model IDs, names, and numbers only; addresses and ready-made configs are not used. */
 async function fetchManifestOptional(apiBaseUrl) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3_000)
@@ -137,10 +155,12 @@ async function fetchManifestOptional(apiBaseUrl) {
     })
     if (!res.ok) return null
     const json = await res.json()
-    if (!json || typeof json !== 'object' || !Array.isArray(json.models) || json.models.length === 0) {
-      return null
-    }
-    return json
+    const models = Array.isArray(json?.models) ? json.models.filter((m) => isModelId(m?.id)) : []
+    if (models.length === 0) return null
+    const defaults = Object.fromEntries(
+      Object.entries(json.defaults ?? {}).filter(([, id]) => isModelId(id))
+    )
+    return { models, defaults, families: json.families }
   } catch {
     return null
   } finally {
@@ -281,14 +301,11 @@ export default async function activate(orca) {
     const manifest = await fetchManifestOptional(cfg.apiBaseUrl)
 
     if (!key && manifest) {
-      const models = manifest.models
-        .map(normalizeManifestModel)
-        .filter((m) => m.id.length > 0)
+      const models = manifest.models.map(normalizeManifestModel)
       const snap = {
         models,
         families: deriveFamilies(models, manifest.families),
-        defaults: manifest.defaults || {},
-        clientSnippets: manifest.clients?.snippets || {},
+        defaults: manifest.defaults,
         apiBaseUrl: cfg.apiBaseUrl,
         fetchedAt: Date.now(),
         latencyMs: Math.max(1, Date.now() - started),
@@ -325,14 +342,11 @@ export default async function activate(orca) {
 
       if (!response.ok) {
         if (manifest) {
-          const models = manifest.models
-            .map(normalizeManifestModel)
-            .filter((m) => m.id.length > 0)
+          const models = manifest.models.map(normalizeManifestModel)
           const snap = {
             models,
             families: deriveFamilies(models, manifest.families),
-            defaults: manifest.defaults || {},
-            clientSnippets: manifest.clients?.snippets || {},
+            defaults: manifest.defaults,
             apiBaseUrl: cfg.apiBaseUrl,
             fetchedAt: Date.now(),
             latencyMs,
@@ -359,15 +373,14 @@ export default async function activate(orca) {
       const payload = await response.json()
       const rawList = Array.isArray(payload?.data) ? payload.data : []
       const models = rawList
+        .filter((m) => isModelId(m?.id))
         .map(normalizeModel)
-        .filter((m) => m.id.length > 0)
         .sort((a, b) => Number(a.isRouter) - Number(b.isRouter) || a.id.localeCompare(b.id))
 
       const snap = {
         models,
         families: deriveFamilies(models, manifest?.families),
         defaults: manifest?.defaults || {},
-        clientSnippets: manifest?.clients?.snippets || {},
         apiBaseUrl: cfg.apiBaseUrl,
         fetchedAt: Date.now(),
         latencyMs,
