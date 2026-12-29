@@ -1,4 +1,4 @@
-import type { AgentPresetId } from './protocol'
+import type { AgentPresetId, CatalogModel } from './protocol'
 
 export type AgentSnippet = {
   id: AgentPresetId
@@ -21,25 +21,59 @@ export function anthropicRootUrl(apiBaseUrl: string): string {
   return normalized.endsWith('/v1') ? normalized.slice(0, -3) : normalized
 }
 
-export type SnippetModelMeta = {
-  contextWindow?: number | null
-  maxOutputTokens?: number | null
+const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-uncensored'
+// Same rule as MODEL_ID_PATTERN in worker/main.mjs, which builds the launch commands.
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+
+function safeModelId(raw: string): string {
+  const candidate = (raw || '').trim()
+  return MODEL_ID_PATTERN.test(candidate) ? candidate : DEFAULT_MODEL
 }
 
+export type SnippetCatalog = {
+  models: CatalogModel[]
+  defaults?: Record<string, string>
+}
+
+function buildOpenCodeModels(models: CatalogModel[], model: string): Record<string, unknown> {
+  const concrete = models.filter((m) => !m.isRouter)
+  if (concrete.length === 0) {
+    return { [model]: { name: model, limit: { context: 1048576, output: 32768 } } }
+  }
+  return Object.fromEntries(
+    concrete.map((m) => [
+      m.id,
+      {
+        name: m.name,
+        ...(m.supportsVision ? { attachment: true } : {}),
+        reasoning: m.supportsReasoning,
+        temperature: true,
+        tool_call: m.supportsTools,
+        modalities: {
+          input: m.supportsVision ? ['text', 'image'] : ['text'],
+          output: ['text']
+        },
+        // Clients send the output limit with every request and the full amount is
+        // reserved from the balance until the reply ends, so stay below the maximum.
+        limit: {
+          context: m.contextWindow || 1048576,
+          output: Math.min(m.maxOutputTokens || 32768, 32768)
+        }
+      }
+    ])
+  )
+}
+
+/** Only model IDs, names, and numbers come from the catalog; the rest is fixed here. */
 export function buildAgentSnippet(
   agent: AgentPresetId,
   modelId: string,
   apiBaseUrl: string,
-  modelMeta?: SnippetModelMeta | null,
-  manifestSnippets?: Record<string, Record<string, unknown>> | null
+  catalog?: SnippetCatalog | null
 ): AgentSnippet {
   const baseUrl = normalizeBaseUrl(apiBaseUrl)
   const rootUrl = anthropicRootUrl(baseUrl)
-  const model = (modelId || 'deepseek/deepseek-v4.1-flash-uncensored').trim()
-  const contextLimit = modelMeta?.contextWindow || 1048576
-  // Clients send this value with every request and the full amount is reserved
-  // from the balance until the reply ends, so stay below the model's maximum.
-  const outputLimit = Math.min(modelMeta?.maxOutputTokens || 32768, 32768)
+  const model = safeModelId(modelId)
 
   switch (agent) {
     case 'claude':
@@ -96,40 +130,27 @@ export function buildAgentSnippet(
       }
 
     case 'opencode': {
-      const liveOcConfig = manifestSnippets?.opencode?.config_json
-      const code =
-        liveOcConfig && typeof liveOcConfig === 'object'
-          ? JSON.stringify(
-              {
-                ...(liveOcConfig as Record<string, unknown>),
-                model: `bf16/${model}`
+      const smallModel = catalog?.defaults?.fast
+      const code = JSON.stringify(
+        {
+          $schema: 'https://opencode.ai/config.json',
+          ...(smallModel ? { small_model: `bf16/${safeModelId(smallModel)}` } : {}),
+          provider: {
+            bf16: {
+              npm: '@ai-sdk/openai-compatible',
+              name: 'bf16.ai',
+              options: {
+                baseURL: baseUrl,
+                apiKey: '{env:BF16_API_KEY}'
               },
-              null,
-              2
-            )
-          : JSON.stringify(
-              {
-                provider: {
-                  bf16: {
-                    npm: '@ai-sdk/openai-compatible',
-                    name: 'bf16.ai',
-                    options: {
-                      baseURL: baseUrl,
-                      apiKey: '{env:BF16_API_KEY}'
-                    },
-                    models: {
-                      [model]: {
-                        name: model,
-                        limit: { context: contextLimit, output: outputLimit }
-                      }
-                    }
-                  }
-                },
-                model: `bf16/${model}`
-              },
-              null,
-              2
-            )
+              models: buildOpenCodeModels(catalog?.models ?? [], model)
+            }
+          },
+          model: `bf16/${model}`
+        },
+        null,
+        2
+      )
       return {
         id: 'opencode',
         label: 'OpenCode',
